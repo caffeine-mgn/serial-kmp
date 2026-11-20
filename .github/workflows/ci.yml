@@ -1,8 +1,11 @@
 # Continuous integration: обычные push'и и pull request'ы.
 #
-# Прогоняет тот же гейт, что и release-workflow перед публикацией:
-# JVM-тесты (JNI-путь к нативному ядру, включая интеграционный тест через pty)
-# и linuxX64Test (Kotlin/Native-путь через cinterop).
+# Два хоста:
+#   test  (ubuntu-latest)  — исполняет linuxX64-тесты (Linux — единственный
+#     хост, где реально ЗАПУСКАЕТСЯ linux-native-бинарь) и JVM/pty-тесты.
+#   macos (macos-latest)   — единственный хост, где КОМПИЛИРУЮТСЯ Apple-таргеты.
+#     Без этой джобы сломанный macosArm64/macosX64 (или кросс-сборка linux/mingw)
+#     уходил бы зелёным до самого релиза, где всё и падало.
 #
 # Публикация живёт в release.yml и запускается только по тегу.
 
@@ -58,3 +61,49 @@ jobs:
 
       - name: Kotlin style
         run: ./gradlew ktlintCheck --stacktrace
+
+  # ---------------------------------------------------------------------------
+  # macOS-гейт: компилируем ВСЕ native-klib'ы на Apple-хосте и гоняем нативные
+  # тесты на macOS. macos-таргеты нативно собираются только здесь; linux/mingw
+  # — кроссом (те же задачи, что реально исполняет publish в release.yml).
+  # Это ловит поломку mac-сборки на PR, а не в момент релиза.
+  # ---------------------------------------------------------------------------
+  macos:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: 21
+          distribution: temurin
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Xcode (Apple-таргеты) уже на раннере; socat нужен, чтобы pty-тест на
+      # macOS реально исполнял нативный C-путь, а не скипался.
+      - name: Install build prerequisites
+        run: brew install socat
+
+      - name: Compile every native target on macOS host
+        run: |
+          ./gradlew \
+            compileKotlinMacosArm64 compileKotlinMacosX64 \
+            compileKotlinLinuxArm64 compileKotlinLinuxX64 \
+            compileKotlinMingwX64 \
+            --stacktrace
+
+      - name: Start pty pair for native tests
+        run: |
+          socat pty,raw,echo=0,link=/tmp/ttyA pty,raw,echo=0,link=/tmp/ttyB &
+          sleep 1
+          ls -l /tmp/ttyA /tmp/ttyB
+
+      # macos-latest — arm64-хост: исполняется только macosArm64Test.
+      - name: Run macOS native tests
+        run: ./gradlew macosArm64Test --stacktrace
+

@@ -1,20 +1,21 @@
 # Публикация в Maven Central по тегу N.N.N (или N.N.N-suffix).
 #
-# Две джобы:
+# Одна джоба на macOS-хосте: macOS — единственная платформа, где Kotlin/Native
+# собирает Apple-таргеты (macosArm64/macosX64); оттуда же кросс-собираются
+# linuxX64/linuxArm64/mingwX64. Поэтому ВСЕ цели собираются и уходят ОДНИМ
+# Sonatype-деплойментом именно здесь — ничего не публикуется с linux-раннера.
 #
-#   test (ubuntu-latest) — быстрый гейт: JVM-тесты (JNI-путь, включая pty) и
-#     linuxX64Test. Linux-тестовый бинарь нельзя запустить на macOS, поэтому
-#     это единственный хост, где реально исполняется Kotlin/Native-тест.
+# Порядок: провижен чужих JNI-заголовков (кросс JVM-либ) → тесты на хосте →
+# проверка, что JVM-jar несёт нативную либу под каждую ОС → публикация.
 #
-#   publish (macos-latest) — релизный хост. macOS — единственная платформа, где
-#     Kotlin/Native собирает Apple-таргеты (macosArm64/macosX64), и оттуда же
-#     кросс-собираются linuxX64/linuxArm64/mingwX64 (нужны только чужие
-#     jni_md.h). Так вся публикация уходит одним Sonatype-деплойментом.
+# Что сознательно НЕ запускается: linuxX64/linuxArm64/mingwX64 *тесты*. Их
+# бинарь нельзя исполнить на macOS (хост не тот), но они компилируются/линкуются
+# как часть публикации. Исполнение этих тестов на PR-гейте берёт на себя
+# ubuntu-джоба в ci.yml.
 #
 # Соглашения — как в остальных caffeine-mgn/*: GPG-ключ импортируется в
-# системный keyring один раз в начале джобы, `signingUseGpg` переключает
-# подпись на `useGpgCmd()`, токен Sonatype и GPG-параметры пробрасываются
-# через `-P`-свойства.
+# системный keyring один раз в начале джобы, `signingUseGpg` переключает подпись
+# на `useGpgCmd()`, токен Sonatype и GPG-пробрасываются через `-P`-свойства.
 
 name: Release to Maven Central
 
@@ -28,49 +29,7 @@ env:
   KONAN_VERSION: "2.4.20"
 
 jobs:
-  # ---------------------------------------------------------------------------
-  # Linux-гейт: единственный хост, который умеет *запускать* linuxX64-тесты.
-  # ---------------------------------------------------------------------------
-  test:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
-        with:
-          java-version: 21
-          distribution: temurin
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Install build prerequisites
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc g++ clang mingw-w64 socat
-
-      - name: Run JVM tests (incl. pty integration)
-        run: ./gradlew jvmTest -Dserial.integration=true --stacktrace
-
-      # Нативный pty-тест открывает /tmp/ttyA и /tmp/ttyB — поднимаем пару
-      # через socat, иначе тест сам себя пропустит.
-      - name: Start pty pair for native tests
-        run: |
-          socat pty,raw,echo=0,link=/tmp/ttyA pty,raw,echo=0,link=/tmp/ttyB &
-          sleep 1
-          ls -l /tmp/ttyA /tmp/ttyB
-
-      - name: Run Linux native tests
-        run: ./gradlew linuxX64Test --stacktrace
-
-  # ---------------------------------------------------------------------------
-  # Публикация: macOS-хост (Apple + все кросс-таргеты), один Central-деплой.
-  # ---------------------------------------------------------------------------
   publish:
-    needs: test
     runs-on: macos-latest
 
     steps:
@@ -87,17 +46,18 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       # Кросс-сборка JVM-библиотеки под linux/mingw на macOS требует чужих
-      # jni_md.h: в macOS-JDK есть только darwin-версия. jni.h общий, платформенный
-      # только jni_md.h — кладём его туда, где его ищет build.gradle.kts
-      # (build/jni-include/<platform>/). Без этого linux/mingw-задачи молча
-      # пропускаются и в jar не попадают нужные .so/.dll.
+      # jni_md.h: в macOS-JDK есть только darwin-версия. Linux-либы и mingw
+      # кросс-тулчейн Kotlin/Native скачивает сам (apt mingw-w64 не нужен).
+      # Без этих заголовков linux/mingw-задачи молча пропускаются и в jar не
+      # попадают libserialjvm.so/.dll — потребитель на той ОС упадёт на load.
       - name: Provision cross JNI headers (linux/win32 jni_md.h)
         run: |
           set -euo pipefail
+          command -v socat >/dev/null 2>&1 || brew install socat
           mkdir -p build/jni-include/linux build/jni-include/win32
-          curl -fsSL "https://raw.githubusercontent.com/openjdk/jdk21u/master/src/java.base/unix/native/include/jni_md.h" \
+          curl -fsSL https://raw.githubusercontent.com/openjdk/jdk21u/master/src/java.base/unix/native/include/jni_md.h \
             -o build/jni-include/linux/jni_md.h
-          curl -fsSL "https://raw.githubusercontent.com/openjdk/jdk21u/master/src/java.base/windows/native/include/jni_md.h" \
+          curl -fsSL https://raw.githubusercontent.com/openjdk/jdk21u/master/src/java.base/windows/native/include/jni_md.h \
             -o build/jni-include/win32/jni_md.h
           ls -l build/jni-include/*/jni_md.h
 
@@ -114,20 +74,27 @@ jobs:
           echo "pinentry-mode loopback" >> ~/.gnupg/gpg.conf
           gpgconf --reload gpg-agent
           if [ -n "$GPG_PASSPHRASE" ]; then
-            printf '%b' "$GPG_KEY" | gpg --batch --yes --pinentry-mode loopback \
-              --passphrase "$GPG_PASSPHRASE" --import
+            printf '%b' "$GPG_KEY" | gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" --import
           else
             printf '%b' "$GPG_KEY" | gpg --batch --yes --pinentry-mode loopback --import
           fi
           gpg --list-secret-keys --with-colons | grep -q '^sec' && echo "GPG key imported"
 
-      - name: Run JVM tests
-        run: ./gradlew jvmTest --stacktrace
+      # Нативный pty-тест на macOS реально гоняет C-путь через termios.
+      - name: Start pty pair for native tests
+        run: |
+          socat pty,raw,echo=0,link=/tmp/ttyA pty,raw,echo=0,link=/tmp/ttyB &
+          sleep 1
+          ls -l /tmp/ttyA /tmp/ttyB
+
+      # JVM (JNI через darwin-либу) + macOS-native (cinterop через C-ядро) —
+      # то, что физически исполняется на этом хосте.
+      - name: Run host tests (JVM + macOS native)
+        run: ./gradlew jvmTest macosArm64Test --stacktrace
 
       # JVM-jar должен нести нативную библиотеку под каждую поддерживаемую ОС:
-      # именно её NativeLoader распаковывает и грузит в рантайме. Если
-      # кросс-сборка выше сломалась, потребитель на этой ОС получит jar,
-      # падающий на System.load, — поэтому проверяем payload до публикации.
+      # именно её NativeLoader грузит в рантайме. Проверяем payload до публикации
+      # — это же доказывает, что linux/mingw кросс-сборки на маке не упали.
       - name: Verify JVM jar carries every host native library
         run: |
           set -euo pipefail
@@ -168,7 +135,7 @@ jobs:
       - name: Repository hygiene (no build outputs tracked)
         run: test "$(git ls-files | grep -cE '^(build|\.gradle)/')" = "0"
 
-      - name: Publish to Maven Central
+      - name: Publish all targets to Maven Central
         env:
           GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
           GPG_PASSWORD: ${{ secrets.GPG_PASSWORD }}

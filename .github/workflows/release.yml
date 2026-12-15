@@ -1,4 +1,4 @@
-# Публикация в Maven Central по тегу N.N.N (или N.N.N-suffix).
+# Публикация в Maven Central по тегу-целому (2, 3, …).
 #
 # Одна джоба на macOS-хосте: macOS — единственная платформа, где Kotlin/Native
 # собирает Apple-таргеты (macosArm64); оттуда же кросс-собираются
@@ -24,8 +24,9 @@ name: Release to Maven Central
 
 on:
   push:
+    # Версии — простые целые: `2`, `3`, … Без minor/patch.
     tags:
-      - '[0-9]+.[0-9]+.[0-9]+*'
+      - '[0-9]+'
   workflow_dispatch:
 
 env:

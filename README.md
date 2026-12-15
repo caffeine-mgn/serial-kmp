@@ -41,7 +41,7 @@ curl -s "https://repo1.maven.org/maven2/pw/binom/serial-core/maven-metadata.xml"
   | grep -oE '<version>[^<]+</version>'
 ```
 
-The old `pw.binom:serial` coordinate is not maintained: `1.0.0` stays as it is,
+The old `pw.binom:serial` coordinate is not maintained: `1.0.1` stays as it is,
 migrate to `serial-core`.
 
 ### How the native code is shipped
@@ -176,11 +176,12 @@ Without the pty pair the native test skips itself.
 
 ## Releasing
 
-`.github/workflows/release.yml` publishes to Maven Central on any `N.N.N` tag:
+.github/workflows/release.yml` publishes to Maven Central on any whole-number
+tag (`2`, `3`, …) — versions carry no minor/patch part:
 
 ```bash
-git tag 1.0.0
-git push origin 1.0.0
+git tag 2
+git push origin 2
 ```
 
 A **single macOS job** builds every publication — Apple targets plus

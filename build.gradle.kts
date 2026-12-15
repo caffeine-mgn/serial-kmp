@@ -13,13 +13,14 @@ plugins {
 }
 
 /*
- * Версия берётся из `-Pversion=` (ручной прогон), затем из имени тега
- * (`GITHUB_REF_NAME` = 1.0.0 в release-workflow), иначе — текущая версия
- * разработки. Единая для всех модулей.
+ * Версия — простое целое (2, 3, …), без minor/patch. Берётся из `-Pversion=`
+ * (ручной прогон), затем из имени тега (`GITHUB_REF_NAME` = 2 в
+ * release-workflow), иначе — текущая версия разработки. Единая для всех
+ * модулей.
  */
 val releaseVersion = providers.gradleProperty("version").orNull
-    ?: System.getenv("GITHUB_REF_NAME")?.takeIf { it.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+.*")) }
-    ?: "1.0.0"
+    ?: System.getenv("GITHUB_REF_NAME")?.takeIf { it.matches(Regex("[0-9]+")) }
+    ?: "2"
 
 subprojects {
     group = "pw.binom"

@@ -42,7 +42,7 @@ curl -s "https://repo1.maven.org/maven2/pw/binom/serial-core/maven-metadata.xml"
   | grep -oE '<version>[^<]+</version>'
 ```
 
-Старая координата `pw.binom:serial` не поддерживается: `1.0.0` остаётся как
+Старая координата `pw.binom:serial` не поддерживается: `1.0.1` остаётся как
 есть, миграция — на `serial-core`.
 
 ### Как поставляется нативный код
@@ -180,11 +180,12 @@ socat pty,raw,echo=0,link=/tmp/ttyA pty,raw,echo=0,link=/tmp/ttyB &
 
 ## Релиз
 
-`.github/workflows/release.yml` публикует в Maven Central по тегу `N.N.N`:
+.github/workflows/release.yml` публикует в Maven Central по тегу-целому
+(`2`, `3`, …) — версии без minor/patch:
 
 ```bash
-git tag 1.0.0
-git push origin 1.0.0
+git tag 2
+git push origin 2
 ```
 
 **Одна macOS-джоба** собирает все публикации — Apple-таргеты плюс

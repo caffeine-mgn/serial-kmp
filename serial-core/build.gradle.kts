@@ -111,7 +111,20 @@ kotlin {
         tasks
             .matching { it.name.startsWith("cinteropSerial_core") }
             .configureEach { dependsOn(generateCinteropDef) }
-        tasks.findByName(compileTaskName)?.dependsOn(staticTask)
+        tasks.findByName(compileTaskName)?.let { compileTask ->
+            compileTask.dependsOn(staticTask)
+            /*
+             * addStatic кладёт архив в freeCompilerArgs строкой
+             * (`-include-binary <путь>`) — Gradle видит ту же строку и
+             * считает задачу UP-TO-DATE, хотя архив пересобран. А klib
+             * встраивает архив внутрь себя (included/libserialcore.a),
+             * т.е. его содержимое зависит от .a. Объявляем .a входом
+             * задачи по содержимому — иначе build cache вернёт старый
+             * klib со старым C-кодом (ловили на CI: macosArm64-тесты
+             * гоняли артефакт до kqueue-фикса).
+             */
+            compileTask.inputs.file(staticTask.staticFile)
+        }
 
         binaries {
             compilations["main"].apply {

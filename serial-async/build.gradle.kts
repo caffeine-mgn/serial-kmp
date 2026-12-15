@@ -132,7 +132,17 @@ kotlin {
         tasks
             .matching { it.name.startsWith("cinteropSerial_event") }
             .configureEach { dependsOn(generateCinteropDef) }
-        tasks.findByName(compileTaskName)?.dependsOn(staticTask)
+        tasks.findByName(compileTaskName)?.let { compileTask ->
+            compileTask.dependsOn(staticTask)
+            /*
+             * См.serial-core: addStatic кладёт -include-binary <путь> в
+             * freeCompilerArgs строкой, а klib встраивает архив внутрь
+             * (included/libserialevent.a). Без inputs.file по содержимому
+             * .a build cache вернёт старый klib — и тесты погонят старый
+             * C-код.
+             */
+            compileTask.inputs.file(staticTask.staticFile)
+        }
 
         binaries {
             compilations["main"].apply {

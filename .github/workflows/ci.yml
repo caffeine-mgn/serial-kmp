@@ -115,55 +115,6 @@ jobs:
       - name: Run macOS native tests
         run: ./gradlew macosArm64Test --stacktrace
 
-      # Диагностика kqueue на Darwin раннера: что возвращает EVFILT_READ/WRITE
-      # на слейве socat-пары. Временная — пока не найдём причину EINVAL.
-      - name: kqueue diagnostics
-        if: always()
-        run: |
-          cat > /tmp/kqdiag.c <<'EOF'
-          #include <errno.h>
-          #include <fcntl.h>
-          #include <stdio.h>
-          #include <string.h>
-          #include <sys/event.h>
-          #include <termios.h>
-          #include <unistd.h>
-          static int try_add(int kq, const char *label, int fd, short flags) {
-              struct kevent c;
-              EV_SET(&c, fd, EVFILT_READ, flags, 0, 0, NULL);
-              errno = 0;
-              int r = kevent(kq, &c, 1, NULL, 0, NULL);
-              printf("%-30s r=%d errno=%d (%s)\n", label, r, errno, r == 0 ? "ok" : strerror(errno));
-              return r;
-          }
-          static int try_w(int kq, const char *label, int fd, short flags) {
-              struct kevent c;
-              EV_SET(&c, fd, EVFILT_WRITE, flags, 0, 0, NULL);
-              errno = 0;
-              int r = kevent(kq, &c, 1, NULL, 0, NULL);
-              printf("%-30s r=%d errno=%d (%s)\n", label, r, errno, r == 0 ? "ok" : strerror(errno));
-              return r;
-          }
-          int main(void) {
-              setbuf(stdout, NULL);
-              int kq = kqueue();
-              int fd = open("/tmp/ttyA", O_RDWR | O_NOCTTY | O_NONBLOCK);
-              if (fd < 0) { printf("open(/tmp/ttyA): %s\n", strerror(errno)); return 1; }
-              struct termios t;
-              tcgetattr(fd, &t);
-              cfmakeraw(&t);
-              tcsetattr(fd, TCSANOW, &t);
-              try_add(kq, "ADD READ", fd, EV_ADD | EV_ENABLE);
-              try_w(kq, "DELETE WRITE (не ставился)", fd, EV_DELETE);
-              try_w(kq, "ADD WRITE", fd, EV_ADD | EV_ENABLE);
-              try_add(kq, "DELETE READ", fd, EV_DELETE);
-              return 0;
-          }
-          EOF
-          cc /tmp/kqdiag.c -o /tmp/kqdiag && /tmp/kqdiag
-          sw_vers
-          uname -r
-
       - name: Run JVM tests on macOS (FFM + darwin-либы)
         run: ./gradlew jvmTest --stacktrace
 
@@ -177,9 +128,12 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Windows-гейт: нативные windowsX64-тесты + JVM-тесты (jar несёт dll под
-  # windows-x64, FFM-загрузчик выбирает их по os.name). На Windows-раннере
-  # нет pty-пары из коробки: тянем готовый socat-бинарь, а тесты и без неё
-  # самоскипательны — не откроется /tmp/ttyA, тест пропустит себя.
+  # windows-x64, FFM-загрузчик выбирает их по os.name). Виртуальной пары
+  # COM-портов на раннере нет и дёшево не заводится: socat-бинарь под Windows —
+  # cygwin-сборка (падает на старте: нет cygwin1.dll), а его pty всё равно не
+  # COM-порт (serial_open строит `\\.\<path>` и требует DCB через GetCommState).
+  # Поэтому pty-интеграционные тесты на Windows самоскипываются (OpenException →
+  # SKIP), а прогоняются конфиг-тесты и всё, что не требует живого порта.
   # ---------------------------------------------------------------------------
   windows:
     runs-on: windows-latest
@@ -196,47 +150,6 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-
-      # socat в образе windows-latest нет (ни choco, ни scoop), а на сайте
-      # socat только исходники — берём готовый x64-бинарь из известной mirrors-
-      # сборки (3ndG4me/socat v1.7.3.3). Скачиваем curl.exe (в образе гарантирован
-      # на Win-ранере) и пишем каждый шаг в лог: на прошлом прогоне шаг упал
-      # с exit 1 без единого сообщения.
-      - name: Install socat (pty-пары для интеграционных тестов)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $dir = Join-Path $env:RUNNER_TEMP "socat"
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          $exe = Join-Path $dir "socat.exe"
-          Write-Host "dir=$dir exe=$exe"
-          if (-not (Get-Command socat -ErrorAction SilentlyContinue)) {
-            curl.exe -sSL --retry 3 -o $exe "https://github.com/3ndG4me/socat/releases/download/v1.7.3.3/socatx64.exe"
-            Write-Host "curl exit=$LASTEXITCODE size=$((Get-Item $exe -ErrorAction SilentlyContinue).Length)"
-            Add-Content -Path $env:GITHUB_PATH -Value $dir
-          } else {
-            Write-Host "socat уже в PATH"
-          }
-          & $exe -V 2>&1 | Select-Object -First 2
-          Write-Host "version exit=$LASTEXITCODE"
-
-      - name: Start pty pair for integration tests
-        shell: bash
-        run: |
-          if command -v socat >/dev/null 2>&1; then
-            # Тесты открывают "/tmp/ttyA": в UCRT ведущий '/' — корень текущего
-            # диска, т.е. для тестового процесса это <диск workspace>:\tmp\ttyA.
-            # Git Bash-овский /tmp — другое место, поэтому ссылки кладём на диск
-            # workspace (pwd -W даёт Windows-путь вида D:/a/...).
-            ws_drive="$(pwd -W | cut -c1 | tr 'A-Z' 'a-z')"
-            mkdir -p "/$ws_drive/tmp"
-            socat pty,raw,echo=0,link="/$ws_drive/tmp/ttyA" \
-                  pty,raw,echo=0,link="/$ws_drive/tmp/ttyB" &
-            sleep 2
-            ls -l "/$ws_drive/tmp/" || echo "pty-ссылки не создались — pty-тесты самоскипательны"
-          else
-            echo "socat недоступен — pty-тесты самоскипательны"
-          fi
 
       # Нативные тесты Windows: WaitCommEvent + WaitForMultipleObjects.
       - name: Run Windows native tests

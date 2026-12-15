@@ -58,6 +58,12 @@ internal object SerialCore {
     /** Общий размер буфера энумерации портов. */
     private const val LIST_CAPACITY = 64 * 256
 
+    /**
+     * Максимальная длина строки ошибки в [errorText]: C-возвращает статические
+     * литералы (самый длинный ~20 байт), запас на будущее. Вьюха, не копия.
+     */
+    private const val ERROR_TEXT_MAX = 256L
+
     private val linker: Linker = Linker.nativeLinker()
 
     private var lookup: SymbolLookup? = null
@@ -199,7 +205,14 @@ internal object SerialCore {
 
     fun errorText(code: Int): String {
         val pointer = errorTextFn.invokeExact(code) as MemorySegment
-        return pointer.getString(0, StandardCharsets.UTF_8)
+        if (pointer.address() == 0L) return "unknown error"
+        /*
+         * Downcall вернул ADDRESS-сегмент с byteSize = 0:getString(0, …)
+         * сканирует только границы сегмента и упал бы с «No null terminator
+         * found». reinterpreter даёт вьюху нужной длины — сам C-буфер
+         * (статические литералы serial_error_text) не копируется.
+         */
+        return pointer.reinterpret(ERROR_TEXT_MAX).getString(0, StandardCharsets.UTF_8)
     }
 
     // -------------------------------------------------------------- утилиты

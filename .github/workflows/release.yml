@@ -46,8 +46,11 @@ jobs:
           java-version: 21
           distribution: temurin
 
+      # Пин на v4.4.3 вместо «v4»: у gradle/actions тег v4 — АННОТИРОВАННЫЙ, а
+      # act_runner на git.binom.pw его не резолвит («Unable to resolve v4:
+      # unsupported object type»); v4.4.3 — лайтвейт и указывает тот же коммит.
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v4.4.3
 
       - name: Import GPG key
         env:

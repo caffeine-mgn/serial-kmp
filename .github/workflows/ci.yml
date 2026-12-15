@@ -35,8 +35,11 @@ jobs:
           java-version: 21
           distribution: temurin
 
+      # Пин на v4.4.3 вместо «v4»: у gradle/actions тег v4 — АННОТИРОВАННЫЙ, а
+      # act_runner на git.binom.pw его не резолвит («Unable to resolve v4:
+      # unsupported object type»); v4.4.3 — лайтвейт и указывает тот же коммит.
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v4.4.3
 
       # clang собирает C-ядра, mingw-w64 — кросс-сборку Windows-DLL, которая
       # кладётся в JVM-jar, socat — pty для интеграционных тестов порта.
@@ -89,8 +92,11 @@ jobs:
           java-version: 21
           distribution: temurin
 
+      # Пин на v4.4.3 вместо «v4»: у gradle/actions тег v4 — АННОТИРОВАННЫЙ, а
+      # act_runner на git.binom.pw его не резолвит («Unable to resolve v4:
+      # unsupported object type»); v4.4.3 — лайтвейт и указывает тот же коммит.
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v4.4.3
 
       # Xcode (Apple-таргеты) уже на раннере; socat нужен, чтобы pty-тест на
       # macOS реально исполнял нативный C-путь, а не скипался.
@@ -148,8 +154,11 @@ jobs:
           java-version: 21
           distribution: temurin
 
+      # Пин на v4.4.3 вместо «v4»: у gradle/actions тег v4 — АННОТИРОВАННЫЙ, а
+      # act_runner на git.binom.pw его не резолвит («Unable to resolve v4:
+      # unsupported object type»); v4.4.3 — лайтвейт и указывает тот же коммит.
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v4.4.3
 
       # Нативные тесты Windows: WaitCommEvent + WaitForMultipleObjects.
       - name: Run Windows native tests

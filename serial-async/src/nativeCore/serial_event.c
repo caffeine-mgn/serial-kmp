@@ -432,11 +432,19 @@ static int se_apply(serial_event_loop_t *loop, intptr_t handle, int interest, in
 }
 
 static int se_drop(serial_event_loop_t *loop, intptr_t handle) {
-    struct kevent changes[2];
-    EV_SET(&changes[0], handle, EVFILT_READ, EV_DELETE, 0, 0, NULL);
-    EV_SET(&changes[1], handle, EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
-    if (kevent(loop->kq, changes, 2, NULL, 0, NULL) != 0 && errno != ENOENT) {
-        return SERIAL_EVENT_ERR_IO;
+    /*
+     * Смены по одной (см. se_apply): при eventlist == NULL kevent обрывается
+     * на первой же ошибке, и ENOENT от несуществующего фильтра не дал бы
+     * снять второй — а он мог быть установлен и продолжал бы будить цикл.
+     * ENOENT здесь — норма (remove идемпотентен).
+     */
+    const short filters[2] = { EVFILT_READ, EVFILT_WRITE };
+    for (int i = 0; i < 2; i++) {
+        struct kevent change;
+        EV_SET(&change, handle, filters[i], EV_DELETE, 0, 0, NULL);
+        if (kevent(loop->kq, &change, 1, NULL, 0, NULL) != 0 && errno != ENOENT) {
+            return SERIAL_EVENT_ERR_IO;
+        }
     }
     return 0;
 }

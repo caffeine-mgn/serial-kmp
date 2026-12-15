@@ -203,14 +203,23 @@ fun readFlow(port: SerialPort, chunkSize: Int = 256): Flow<ByteArray>
 - kn-clang требует JVM 21 для компиляции C; FFM-код компилируется
   тулчейном 25 (`jvmToolchain(25)`), байткод — 17. Так сделано в `net`;
   здесь то же правило.
-- `ci.yml`: ubuntu-джоба исполняет `linuxX64Test` и JVM-тесты обоих
-  модулей; macos-джоба компилирует все native-klib и гоняет
-  `macosArm64Test`.
+- `ci.yml` — три джобы, на каждой JVM-тесты плюс нативные тесты СВОЕЙ
+  платформы: ubuntu — `linuxX64Test` + `jvmTest` + ktlint/detekt; macos —
+  компиляция всех native-klib + `macosArm64Test` + `jvmTest`; windows —
+  `windowsX64Test` + `jvmTest`. На Windows виртуальной пары COM-портов нет
+  (socat — cygwin-сборка, её pty не COM-порт), pty-тесты там самоскипываются.
 - `release.yml`: **одна** macOS-джоба публикует всё — Apple-таргеты
   компилируются только на macOS-хосте, linux/mingw кросс-собираются
   оттуда же. Linux-джоба ничего не публикует.
 - Интеграционные тесты открывают pty-пару через `socat`
   (`/tmp/ttyA`, `/tmp/ttyB`); без неё тесты пропускаются сами.
+- **Костыль kn-clang:** `addStatic` кладёт `-include-binary <путь>` в
+  `freeCompilerArgs` строкой, а klib встраивает `.a` внутрь себя
+  (`included/lib<name>.a`). Gradle по одной и той же строке аргумента
+  считает compile-задачу UP-TO-DATE и возвращает из build cache СТАРЫЙ
+  klib со старым C-кодом. Поэтому `.a` объявлен входом compile-задачи
+  (`inputs.file(staticTask.staticFile)`) в обоих модулях — без этого
+  тесты гоняют артефакты до свежих правок C.
 
 ---
 

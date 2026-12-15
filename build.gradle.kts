@@ -29,12 +29,19 @@ subprojects {
     tasks.withType<Test>().configureEach {
         useJUnitPlatform()
         System.getProperty("serial.integration")?.let { systemProperty("serial.integration", it) }
+    }
+
+    /*
+     * Полный формат исключений — и для JVM (Test), и для нативных тестов.
+     * Нативная задача — KotlinNativeTest extends KotlinTest extends
+     * AbstractTestTask, а НЕ Test: с `withType<Test>` FULL до них не доезжал,
+     * и CI показывал «IllegalStateException at null:-1» без сообщения и стека,
+     * хотя XML-отчёт всё содержал.
+     */
+    tasks.withType<org.gradle.api.tasks.testing.AbstractTestTask>().configureEach {
         testLogging {
             showStandardStreams = true
             events("passed", "failed", "skipped")
-            // Полный стек: SHORT-формат показывает только верхний кадр и
-            // теряет сообщения наших check/error — отладка превращается в
-            // гадание по «at File:29».
             exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
             showCauses = true
             showStackTraces = true

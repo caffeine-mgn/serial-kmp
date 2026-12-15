@@ -134,22 +134,19 @@ jobs:
 
       # socat в образе windows-latest нет (ни choco, ни scoop), а на сайте
       # socat только исходники — берём готовый x64-бинарь из известной mirrors-
-      # сборки (3ndG4me/socat v1.7.3.3).
+      # сборки (3ndG4me/socat v1.7.3.3). Скачиваем через PowerShell: в bash
+      # раннера curl может не быть (exit 127), Invoke-WebRequest есть всегда.
       - name: Install socat (pty-пары для интеграционных тестов)
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          if ! command -v socat >/dev/null 2>&1; then
-            mkdir -p "$RUNNER_TEMP/socat"
-            curl -sSL -o "$RUNNER_TEMP/socat/socat.exe" \
-              https://github.com/3ndG4me/socat/releases/download/v1.7.3.3/socatx64.exe
-            echo "$RUNNER_TEMP/socat" >> "$GITHUB_PATH"
-          fi
-          if command -v socat >/dev/null 2>&1 || [ -x "$RUNNER_TEMP/socat/socat.exe" ]; then
-            "$RUNNER_TEMP/socat/socat.exe" -V | head -2
-          else
-            echo "socat не установился"
-          fi
+          $dir = Join-Path $env:RUNNER_TEMP "socat"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $exe = Join-Path $dir "socat.exe"
+          if (-not (Get-Command socat -ErrorAction SilentlyContinue)) {
+            Invoke-WebRequest -Uri "https://github.com/3ndG4me/socat/releases/download/v1.7.3.3/socatx64.exe" -OutFile $exe
+            Add-Content -Path $env:GITHUB_PATH -Value $dir
+          }
+          if (Test-Path $exe) { & $exe -V | Select-Object -First 2 } else { Write-Host "socat не установился" }
 
       - name: Start pty pair for integration tests
         shell: bash

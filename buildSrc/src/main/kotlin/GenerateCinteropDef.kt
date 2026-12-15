@@ -51,13 +51,20 @@ abstract class GenerateCinteropDef : DefaultTask() {
         val includeFile: File = includeDir.get().asFile
         val target: File = defFile.get().asFile
 
+        /*
+         * Разделители — ТОЛЬКО прямые. Парсер .def ест обратный слэш как
+         * escape-символ: на Windows `D:\a\serial-kmp` превращался в
+         * `D:aserial-kmp` и clang падал с «file not found».
+         */
+        fun File.winPath(): String = absolutePath.replace('\\', '/')
+
         target.parentFile.mkdirs()
         target.writeText(
             buildString {
-                appendLine("headers = ${headerFile.absolutePath}")
-                appendLine("headerFilter = ${headerFile.absolutePath}")
+                appendLine("headers = ${headerFile.winPath()}")
+                appendLine("headerFilter = ${headerFile.winPath()}")
                 appendLine("package = ${packageName.get()}")
-                appendLine("compilerOpts = -I${includeFile.absolutePath}")
+                appendLine("compilerOpts = -I${includeFile.winPath()}")
             },
         )
     }

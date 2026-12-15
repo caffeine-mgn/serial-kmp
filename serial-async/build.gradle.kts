@@ -175,12 +175,25 @@ kotlin {
 
     val isMacHost = currentHost.family == Family.OSX
     val isLinuxArmHost = currentHost == KonanTarget.LINUX_ARM64
+    val isWindowsHost = currentHost.family == Family.MINGW
 
+    /*
+     * Хост-windows — особый случай: кросс-линковка linux .so с него ломается —
+     * lld из konan-llvm-windows не собран с поддержкой zlib и спотыкается о
+     * zlib-сжатые .debug_*-секции crt-объектов linux-sysroot. На windows-джобе
+     * jar нужен только для тестов (загрузчик выбирает либу по os.name —
+     * windows-x64), поэтому собираем там ТОЛЬКО свой таргет; полный jar
+     * (все ОС) собирается на macOS в release.yml.
+     */
     val jvmHostTargets = buildList {
-        add(KonanTarget.LINUX_X64)
-        add(KonanTarget.LINUX_ARM64)
-        if (!isLinuxArmHost) add(KonanTarget.MINGW_X64)
-        if (isMacHost) add(KonanTarget.MACOS_ARM64)
+        if (isWindowsHost) {
+            add(KonanTarget.MINGW_X64)
+        } else {
+            add(KonanTarget.LINUX_X64)
+            add(KonanTarget.LINUX_ARM64)
+            if (!isLinuxArmHost) add(KonanTarget.MINGW_X64)
+            if (isMacHost) add(KonanTarget.MACOS_ARM64)
+        }
     }
 
     val jvmBuildTasks = jvmHostTargets.associateWith { target ->

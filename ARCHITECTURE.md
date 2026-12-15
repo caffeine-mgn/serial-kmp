@@ -209,7 +209,18 @@ fun readFlow(port: SerialPort, chunkSize: Int = 256): Flow<ByteArray>
   платформы: ubuntu — `linuxX64Test` + `jvmTest` + ktlint/detekt; macos —
   компиляция всех native-klib + `macosArm64Test` + `jvmTest`; windows —
   `mingwX64Test` + `jvmTest`. На Windows виртуальной пары COM-портов нет
-  (socat — cygwin-сборка, её pty не COM-порт), pty-тесты там самоскипываются.
+  (socat в образе раннера отсутствует, и `/tmp/ttyA` всё равно не
+  открывается: `serial_open` строит `\\.\tmp/ttyA`, а device-namespace не
+  видит файловых путей), поэтому windows-джоба гоняет `jvmTest` БЕЗ
+  `-Dserial.integration=true` — класс интеграционных тестов выключен
+  `@EnabledIfSystemProperty`. Забавно, но флаг там всё равно не прошёл бы:
+  pwш рвёт `-Dprop.value=true` на два аргумента (`-Dprop` + `.value=true`,
+  точка не входит в имя параметра PowerShell) — лечится кавычками.
+- **JVM-либы на windows-хосте — только windows-x64:** кросс-линковка linux .so
+  с него ломается (lld из konan-llvm-windows собран без zlib и спотыкается о
+  zlib-сжатые `.debug_*`-секции crt-объектов linux-sysroot). Jar на
+  windows-джобе нужен лишь для тестов (загрузчик выбирает либу по os.name);
+  полный jar (все ОС) собирается на macOS в release.yml.
 - `release.yml`: **одна** macOS-джоба публикует всё — Apple-таргеты
   компилируются только на macOS-хосте, linux/mingw кросс-собираются
   оттуда же. Linux-джоба ничего не публикует.

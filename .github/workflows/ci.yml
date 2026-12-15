@@ -156,8 +156,14 @@ jobs:
         run: ./gradlew mingwX64Test --stacktrace
 
       # JVM-тесты: FFM-путь над libserialcore.dll/libserialevent.dll.
+      # Интеграционный флаг НЕ передаём: socat в образе раннера нет, и pty-линк
+      # /tmp/ttyA под Windows не открывается (serial_open строит `\\.\tmp/ttyA`,
+      # device-namespace не видит файловых путей). Класс интеграционных тестов
+      # выключен @EnabledIfSystemProperty — прогоняются юнит-тесты.
+      # (И даже с флагом pwsh рвёт `-Dserial.integration=true` на два аргумента:
+      # точка не входит в имя параметра PowerShell — нужны кавычки.)
       - name: Run JVM tests
-        run: ./gradlew jvmTest -Dserial.integration=true --stacktrace
+        run: ./gradlew jvmTest --stacktrace
 
       - name: Upload test reports
         if: failure()

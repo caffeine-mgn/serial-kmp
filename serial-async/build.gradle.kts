@@ -20,6 +20,7 @@ import pw.binom.kotlin.clang.clangBuildDynamic
 import pw.binom.kotlin.clang.clangBuildStatic
 import pw.binom.kotlin.clang.compileTaskName
 import pw.binom.kotlin.clang.eachNative
+import java.io.File
 import java.util.Base64
 
 plugins {
@@ -40,25 +41,20 @@ val JVM_NATIVE_DIR = layout.buildDirectory.dir("jvmNative")
 
 // ---------- Пишем cinterop .def с абсолютными путями ----------
 
-val cinteropDefFile = layout.buildDirectory
-    .file("cinterop/serial_event.def")
-    .get()
-    .asFile
+val cinteropDefProvider = layout.buildDirectory.file("cinterop/serial_event.def")
 
-val generateCinteropDef by tasks.registering {
-    outputs.file(cinteropDefFile)
-    inputs.file(EVENT_HEADER)
-    doLast {
-        cinteropDefFile.parentFile.mkdirs()
-        cinteropDefFile.writeText(
-            buildString {
-                appendLine("headers = ${EVENT_HEADER.absolutePath}")
-                appendLine("headerFilter = ${EVENT_HEADER.absolutePath}")
-                appendLine("package = pw.binom.serial.event.c")
-                appendLine("compilerOpts = -I${NATIVE_DIR.absolutePath}")
-            },
-        )
-    }
+/*
+ * `defFile` у cinterop — не ленивое свойство, а обычный `File`, поэтому
+ * значение здесь материализуется. Provider остаётся для задачи генерации:
+ * она объявляет выход лениво и переживает configuration cache.
+ */
+val cinteropDefFile: File = cinteropDefProvider.get().asFile
+
+val generateCinteropDef = tasks.register<GenerateCinteropDef>("generateCinteropDef") {
+    header.set(EVENT_HEADER)
+    includeDir.set(NATIVE_DIR)
+    packageName.set("pw.binom.serial.event.c")
+    defFile.set(cinteropDefProvider)
 }
 
 kotlin {
@@ -78,7 +74,7 @@ kotlin {
     applyDefaultHierarchyTemplate()
 
     sourceSets {
-        val commonMain by getting {
+        val commonMain = getByName("commonMain") {
             dependencies {
                 api(project(":serial-core"))
                 api(libs.coroutines.core)
@@ -87,15 +83,15 @@ kotlin {
                 api(libs.atomicfu)
             }
         }
-        val commonTest by getting {
+        val commonTest = getByName("commonTest") {
             dependencies {
                 implementation(kotlin("test"))
                 implementation(libs.coroutines.test)
             }
         }
-        val jvmTest by getting {
+        val jvmTest = getByName("jvmTest") {
             dependencies {
-                implementation("org.junit.jupiter:junit-jupiter:5.10.2")
+                implementation(libs.junit.jupiter)
             }
         }
 
@@ -106,13 +102,13 @@ kotlin {
          * linuxMain/macosMain/appleMain, но нет общего предка для
          * «pthread-всех-кроме-Windows». А [createLoopThread] именно такой:
          * pthread_create у linuxX64, linuxArm64 и macosArm64 один и тот же.
-        /* Заводим posixMain явно и сажаем на него linux/macos. */
+         * Поэтому posixMain заводится явно, и linux/macos сажаются на него.
          */
-        val nativeMain by getting
-        val posixMain by creating {
+        val nativeMain = getByName("nativeMain")
+        val posixMain = create("posixMain") {
             dependsOn(nativeMain)
         }
-        val posixTest by creating {
+        val posixTest = create("posixTest") {
             dependsOn(getByName("nativeTest"))
         }
         sourceSets

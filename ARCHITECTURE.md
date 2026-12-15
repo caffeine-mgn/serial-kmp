@@ -188,6 +188,10 @@ fun readFlow(port: SerialPort, chunkSize: Int = 256): Flow<ByteArray>
 
 ## 6. Сборка и CI
 
+- Gradle **9.9.4** (wrapper). Сборка дружит с configuration cache:
+  она включена в `gradle.properties`, поэтому замыкания задач не должны
+  захватывать скриптовые объекты — головная боль вроде генерации
+  cinterop-`.def` вынесена в тип задачи `GenerateCinteropDef` в `buildSrc`.
 - kn-clang требует JVM 21 для компиляции C; FFM-код компилируется
   тулчейном 25 (`jvmToolchain(25)`), байткод — 17. Так сделано в `net`;
   здесь то же правило.

@@ -18,6 +18,7 @@ import pw.binom.kotlin.clang.clangBuildDynamic
 import pw.binom.kotlin.clang.clangBuildStatic
 import pw.binom.kotlin.clang.compileTaskName
 import pw.binom.kotlin.clang.eachNative
+import java.io.File
 import java.util.Base64
 
 plugins {
@@ -39,25 +40,20 @@ val JVM_NATIVE_DIR = layout.buildDirectory.dir("jvmNative")
 
 // ---------- Пишем cinterop .def с абсолютными путями ----------
 
-val cinteropDefFile = layout.buildDirectory
-    .file("cinterop/serial_core.def")
-    .get()
-    .asFile
+val cinteropDefProvider = layout.buildDirectory.file("cinterop/serial_core.def")
 
-val generateCinteropDef by tasks.registering {
-    outputs.file(cinteropDefFile)
-    inputs.file(NATIVE_CORE_HEADER)
-    doLast {
-        cinteropDefFile.parentFile.mkdirs()
-        cinteropDefFile.writeText(
-            buildString {
-                appendLine("headers = ${NATIVE_CORE_HEADER.absolutePath}")
-                appendLine("headerFilter = ${NATIVE_CORE_HEADER.absolutePath}")
-                appendLine("package = pw.binom.serial.core")
-                appendLine("compilerOpts = -I${NATIVE_DIR.absolutePath}")
-            },
-        )
-    }
+/*
+ * `defFile` у cinterop — не ленивое свойство, а обычный `File`, поэтому
+ * значение здесь материализуется. Provider остаётся для задачи генерации:
+ * она объявляет выход лениво и переживает configuration cache.
+ */
+val cinteropDefFile: File = cinteropDefProvider.get().asFile
+
+val generateCinteropDef = tasks.register<GenerateCinteropDef>("generateCinteropDef") {
+    header.set(NATIVE_CORE_HEADER)
+    includeDir.set(NATIVE_DIR)
+    packageName.set("pw.binom.serial.core")
+    defFile.set(cinteropDefProvider)
 }
 
 kotlin {
@@ -81,19 +77,19 @@ kotlin {
     applyDefaultHierarchyTemplate()
 
     sourceSets {
-        val commonMain by getting {
+        val commonMain = getByName("commonMain") {
             dependencies {
                 api(kotlin("stdlib"))
             }
         }
-        val commonTest by getting {
+        val commonTest = getByName("commonTest") {
             dependencies {
                 implementation(kotlin("test"))
             }
         }
-        val jvmTest by getting {
+        val jvmTest = getByName("jvmTest") {
             dependencies {
-                implementation("org.junit.jupiter:junit-jupiter:5.10.2")
+                implementation(libs.junit.jupiter)
             }
         }
     }

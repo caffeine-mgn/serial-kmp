@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
 
 env:
-  KONAN_VERSION: "2.4.20"
+  KONAN_VERSION: "2.5.0"
 
 jobs:
   test:
@@ -37,30 +37,29 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # gcc/clang собирают C-ядро и JNI-обёртку, mingw-w64 — кросс-сборку
-      # Windows-DLL, которая кладётся в JVM-jar, socat — pty для интеграционного
-      # теста порта.
+      # clang собирает C-ядра, mingw-w64 — кросс-сборку Windows-DLL, которая
+      # кладётся в JVM-jar, socat — pty для интеграционных тестов порта.
       - name: Install build prerequisites
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc g++ clang mingw-w64 socat
 
-      - name: Run JVM tests (incl. pty integration)
-        run: ./gradlew jvmTest -Dserial.integration=true --stacktrace
-
-      # Нативный pty-тест открывает /tmp/ttyA и /tmp/ttyB — поднимаем пару
-      # через socat, иначе тест сам себя пропустит.
-      - name: Start pty pair for native tests
+      # Интеграционные тесты (jvm и native) открывают /tmp/ttyA и /tmp/ttyB —
+      # поднимаем пару до тестов, иначе каждый тест сам себя пропустит.
+      - name: Start pty pair for integration tests
         run: |
           socat pty,raw,echo=0,link=/tmp/ttyA pty,raw,echo=0,link=/tmp/ttyB &
           sleep 1
           ls -l /tmp/ttyA /tmp/ttyB
 
+      - name: Run JVM tests (incl. pty integration)
+        run: ./gradlew jvmTest -Dserial.integration=true --stacktrace
+
       - name: Run Linux native tests
         run: ./gradlew linuxX64Test --stacktrace
 
       - name: Kotlin style
-        run: ./gradlew ktlintCheck --stacktrace
+        run: ./gradlew ktlintCheck detekt --stacktrace
 
   # ---------------------------------------------------------------------------
   # macOS-гейт: компилируем ВСЕ native-klib'ы на Apple-хосте и гоняем нативные
@@ -92,7 +91,7 @@ jobs:
       - name: Compile every native target on macOS host
         run: |
           ./gradlew \
-            compileKotlinMacosArm64 compileKotlinMacosX64 \
+            compileKotlinMacosArm64 \
             compileKotlinLinuxArm64 compileKotlinLinuxX64 \
             compileKotlinMingwX64 \
             --stacktrace

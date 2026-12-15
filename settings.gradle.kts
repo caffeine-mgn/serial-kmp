@@ -15,3 +15,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "serial"
+
+include(":serial-core")
+include(":serial-async")

@@ -1,12 +1,15 @@
 # Публикация в Maven Central по тегу N.N.N (или N.N.N-suffix).
 #
 # Одна джоба на macOS-хосте: macOS — единственная платформа, где Kotlin/Native
-# собирает Apple-таргеты (macosArm64/macosX64); оттуда же кросс-собираются
+# собирает Apple-таргеты (macosArm64); оттуда же кросс-собираются
 # linuxX64/linuxArm64/mingwX64. Поэтому ВСЕ цели собираются и уходят ОДНИМ
 # Sonatype-деплойментом именно здесь — ничего не публикуется с linux-раннера.
 #
-# Порядок: провижен чужих JNI-заголовков (кросс JVM-либ) → тесты на хосте →
-# проверка, что JVM-jar несёт нативную либу под каждую ОС → публикация.
+# Порядок: тесты на хосте → проверка, что оба JVM-jar несут нативные либы под
+# каждую ОС → публикация.
+#
+# JNI-заголовков больше не провиzionируется: JVM-путь перешёл на FFM, а FFM
+# не требует ни jni.h, ни jni_md.h.
 #
 # Что сознательно НЕ запускается: linuxX64/linuxArm64/mingwX64 *тесты*. Их
 # бинарь нельзя исполнить на macOS (хост не тот), но они компилируются/линкуются
@@ -26,7 +29,7 @@ on:
   workflow_dispatch:
 
 env:
-  KONAN_VERSION: "2.4.20"
+  KONAN_VERSION: "2.5.0"
 
 jobs:
   publish:
@@ -44,22 +47,6 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-
-      # Кросс-сборка JVM-библиотеки под linux/mingw на macOS требует чужих
-      # jni_md.h: в macOS-JDK есть только darwin-версия. Linux-либы и mingw
-      # кросс-тулчейн Kotlin/Native скачивает сам (apt mingw-w64 не нужен).
-      # Без этих заголовков linux/mingw-задачи молча пропускаются и в jar не
-      # попадают libserialjvm.so/.dll — потребитель на той ОС упадёт на load.
-      - name: Provision cross JNI headers (linux/win32 jni_md.h)
-        run: |
-          set -euo pipefail
-          command -v socat >/dev/null 2>&1 || brew install socat
-          mkdir -p build/jni-include/linux build/jni-include/win32
-          curl -fsSL https://raw.githubusercontent.com/openjdk/jdk21u/master/src/java.base/unix/native/include/jni_md.h \
-            -o build/jni-include/linux/jni_md.h
-          curl -fsSL https://raw.githubusercontent.com/openjdk/jdk21u/master/src/java.base/windows/native/include/jni_md.h \
-            -o build/jni-include/win32/jni_md.h
-          ls -l build/jni-include/*/jni_md.h
 
       - name: Import GPG key
         env:
@@ -83,53 +70,61 @@ jobs:
       # Нативный pty-тест на macOS реально гоняет C-путь через termios.
       - name: Start pty pair for native tests
         run: |
+          set -euo pipefail
+          command -v socat >/dev/null 2>&1 || brew install socat
           socat pty,raw,echo=0,link=/tmp/ttyA pty,raw,echo=0,link=/tmp/ttyB &
           sleep 1
           ls -l /tmp/ttyA /tmp/ttyB
 
-      # JVM (JNI через darwin-либу) + macOS-native (cinterop через C-ядро) —
+      # JVM (FFM через darwin-либы) + macOS-native (cinterop через C-ядра) —
       # то, что физически исполняется на этом хосте.
       - name: Run host tests (JVM + macOS native)
         run: ./gradlew jvmTest macosArm64Test --stacktrace
 
-      # JVM-jar должен нести нативную библиотеку под каждую поддерживаемую ОС:
-      # именно её NativeLoader грузит в рантайме. Проверяем payload до публикации
-      # — это же доказывает, что linux/mingw кросс-сборки на маке не упали.
-      - name: Verify JVM jar carries every host native library
+      # JVM-jar'ы должны нести нативные библиотеки под каждую поддерживаемую ОС:
+      # именно их грузит в рантайме загрузчик. Проверяем payload до публикации —
+      # это же доказывает, что linux/mingw кросс-сборки на маке не упали.
+      - name: Verify JVM jars carry every host native library
         run: |
           set -euo pipefail
           ./gradlew jvmJar --stacktrace
-          JAR="$(find build -type f -name 'serial-jvm-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -1)"
-          if [ -z "$JAR" ]; then
-            echo "ERROR: no JVM jar found; jars under build/:"
-            find build -name '*.jar' | head -20
-            exit 1
-          fi
-          echo "jar: $JAR"
-          rm -rf /tmp/jar-payload && mkdir -p /tmp/jar-payload
-          unzip -o -q "$JAR" -d /tmp/jar-payload
           fail=0
-          for entry in \
-            native/linux-x64/libserialjvm.so \
-            native/linux-arm64/libserialjvm.so \
-            native/macos-x64/libserialjvm.dylib \
-            native/macos-arm64/libserialjvm.dylib \
-            native/windows-x64/libserialjvm.dll
-          do
-            path="/tmp/jar-payload/$entry"
-            if [ ! -f "$path" ]; then
-              echo "ERROR: missing $entry"
+          checkJar() {
+            local module="$1" libName="$2"
+            local jar
+            jar="$(find "$module/build/libs" -type f -name "${module}-jvm-*.jar" \
+              ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -1)"
+            if [ -z "$jar" ]; then
+              echo "ERROR: no JVM jar for $module"
+              find "$module/build/libs" -name '*.jar' 2>/dev/null | head -20
               fail=1
-              continue
+              return
             fi
-            echo "== $entry"
-            file "$path"
-          done
-          file /tmp/jar-payload/native/linux-x64/libserialjvm.so   | grep -q 'ELF 64-bit'      || { echo "ERROR: linux-x64 payload is not ELF"; fail=1; }
-          file /tmp/jar-payload/native/linux-arm64/libserialjvm.so | grep -q 'ELF 64-bit'      || { echo "ERROR: linux-arm64 payload is not ELF"; fail=1; }
-          file /tmp/jar-payload/native/macos-arm64/libserialjvm.dylib | grep -q 'Mach-O'      || { echo "ERROR: macos-arm64 payload is not Mach-O"; fail=1; }
-          file /tmp/jar-payload/native/macos-x64/libserialjvm.dylib   | grep -q 'Mach-O'      || { echo "ERROR: macos-x64 payload is not Mach-O"; fail=1; }
-          file /tmp/jar-payload/native/windows-x64/libserialjvm.dll   | grep -qE 'PE32|MS Windows' || { echo "ERROR: windows-x64 payload is not a PE binary"; fail=1; }
+            echo "jar ($module): $jar"
+            rm -rf "/tmp/jar-$module" && mkdir -p "/tmp/jar-$module"
+            unzip -o -q "$jar" -d "/tmp/jar-$module"
+            for dir in linux-x64 linux-arm64 macos-arm64 windows-x64; do
+              local path="/tmp/jar-$module/native/$dir/$libName"
+              case "$dir" in
+                windows-x64) local ext=".dll" ;;
+                macos-*)     local ext=".dylib" ;;
+                *)           local ext=".so" ;;
+              esac
+              path="${path%.*}$ext"
+              if [ ! -f "$path" ]; then
+                echo "ERROR: missing $module native/$dir"
+                fail=1
+                continue
+              fi
+              file "$path"
+            done
+            file "/tmp/jar-$module/native/linux-x64/$libName.so"      | grep -q 'ELF 64-bit'        || { echo "ERROR: linux-x64 payload is not ELF"; fail=1; }
+            file "/tmp/jar-$module/native/linux-arm64/$libName.so"    | grep -q 'ELF 64-bit'        || { echo "ERROR: linux-arm64 payload is not ELF"; fail=1; }
+            file "/tmp/jar-$module/native/macos-arm64/$libName.dylib" | grep -q 'Mach-O'            || { echo "ERROR: macos-arm64 payload is not Mach-O"; fail=1; }
+            file "/tmp/jar-$module/native/windows-x64/$libName.dll"   | grep -qE 'PE32|MS Windows'  || { echo "ERROR: windows-x64 payload is not a PE binary"; fail=1; }
+          }
+          checkJar serial-core libserialcore
+          checkJar serial-async libserialevent
           exit $fail
 
       - name: Repository hygiene (no build outputs tracked)

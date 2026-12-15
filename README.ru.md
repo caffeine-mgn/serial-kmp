@@ -9,7 +9,12 @@ LGPL-зависимостей.
 
 ## Подключение
 
-Опубликовано в **Maven Central** как `pw.binom:serial`.
+Два артефакта в **Maven Central** под `pw.binom`:
+
+| Артефакт | Что это |
+|---|---|
+| `pw.binom:serial-core` | Блокирующий API `SerialPort`, C-ядро |
+| `pw.binom:serial-async` | Корутины/Flow поверх: suspend-чтение/запись, `SerialEventLoop` |
 
 ```kotlin
 repositories {
@@ -17,28 +22,37 @@ repositories {
 }
 
 dependencies {
-    implementation("pw.binom:serial:VERSION")
+    implementation("pw.binom:serial-core:VERSION")   // блокирующий API
+    implementation("pw.binom:serial-async:VERSION")  // + событийный слой
 }
 ```
 
-Таргетные артефакты (`-jvm`, `-linuxx64`, `-linuxarm64`, `-macosx64`,
+Таргетные артефакты (`-jvm`, `-linuxx64`, `-linuxarm64`,
 `-macosarm64`, `-mingwx64`) резолвятся из metadata-артефакта сами —
 **вручную их не прописывать**.
+
+`macosx64` (Intel Mac) больше не публикуется: Kotlin 2.5 убрал этот таргет
+Kotlin/Native из дистрибутива. На Apple-платформах поддерживается только
+`macosArm64`.
 
 `VERSION` — текущий релиз; список версий лежит в реестре:
 
 ```bash
-curl -s "https://repo1.maven.org/maven2/pw/binom/serial/maven-metadata.xml" \
+curl -s "https://repo1.maven.org/maven2/pw/binom/serial-core/maven-metadata.xml" \
   | grep -oE '<version>[^<]+</version>'
 ```
 
+Старая координата `pw.binom:serial` не поддерживается: `1.0.0` остаётся как
+есть, миграция — на `serial-core`.
+
 ### Как поставляется нативный код
 
-- **JVM**: C-ядро и JNI-обёртка собираются в `libserialjvm.{so,dylib,dll}` под
-  все поддерживаемые платформы и кладутся в jar по пути
-  `native/<os>-<arch>/`. При первом обращении нужная библиотека
-  распаковывается во временный каталог и грузится. Потребителю ничего
-  доустанавливать не нужно.
+- **JVM**: C-ядро компилируется в `libserialcore.{so,dylib,dll}` (и
+  `libserialevent.{so,dylib,dll}` для событийного слоя) под все поддерживаемые
+  платформы и кладётся в jar по пути `native/<os>-<arch>/`. При первом
+  обращении нужная библиотека распаковывается во временный каталог и зовётся
+  через **FFM** (`java.lang.foreign`) — JNI-обёртки нет, поэтому потребителю
+  JVM нужен **JDK 22+**. Потребителю ничего доустанавливать не нужно.
 - **Kotlin/Native**: то же C-ядро компилируется в статический архив и
   линкуется в каждый klib. Компилятор C потребителю не требуется.
 
@@ -73,6 +87,38 @@ openSerialPort("/dev/ttyUSB0", config).use { port ->
 `SerialPort.read` возвращает число прочитанных байт, `0` — при таймауте.
 Ошибки приходят как `SerialException`: `OpenException`, `ClosedException`,
 `IoException`, `UnsupportedConfigException`, `SerialWriteTimeoutException`.
+
+### Событийный доступ (`serial-async`)
+
+Блокирующее чтение с таймаутом годится для одного порта. Когда портов много,
+«спать по очереди» значит терять время: каждый порт ждёт свой таймаут, даже
+когда данные пришли по другому. `serial-async` спит один раз — в
+`epoll` / `kqueue` / `WaitCommEvent` — сразу на всех портах.
+
+```kotlin
+import pw.binom.serial.async.*
+
+SerialEventLoop().use { loop ->
+    openSerialPort("/dev/ttyUSB0", config).use { port ->
+        // suspend: ждём данные, не занимая поток
+        val buffer = ByteArray(256)
+        val read = loop.readAtMost(port, buffer, timeoutMs = 1_000)
+
+        // или потоком чанков, пока порт открыт
+        loop.readFlow(port).collect { chunk -> process(chunk) }
+    }
+}
+```
+
+Также есть `awaitReadable` / `awaitWritable`, `writeSuspending` и низовой
+`SerialSelector` (register / await / wakeup) для своего цикла.
+
+Отмена снимает порт с учёта: переиспользованный ядром номер дескриптора не
+разбудит мёртвую корутину. Цикл владеет одним потоком, корутины продолжают
+исполняться на `Dispatchers.Default`.
+
+`serial-async` зависит только от `serial-core` и `kotlinx-coroutines-core` —
+не от `pw.binom.net`.
 
 ## Платформы
 
@@ -111,10 +157,11 @@ openSerialPort("/dev/ttyUSB0", config).use { port ->
 ## Сборка
 
 ```bash
-export JAVA_HOME=/path/to/jdk21          # kn-clang требует JVM 21
+export JAVA_HOME=/path/to/jdk25          # jvmToolchain(25); jvmTarget — 17
 ./gradlew ktlintFormat
+./gradlew ktlintCheck detekt
 ./gradlew jvmTest linuxX64Test
-./gradlew compileKotlinMingwX64 compileKotlinMacosArm64
+./gradlew compileKotlinMingwX64 compileKotlinLinuxArm64 compileKotlinMacosArm64
 ```
 
 Apple-таргеты собираются только на macOS-хосте — это ограничение
@@ -140,10 +187,10 @@ git tag 1.0.0
 git push origin 1.0.0
 ```
 
-Сначала Linux-джоба прогоняет тесты (JVM + `linuxX64Test`), затем джоба на
-`macos-14` собирает все публикации — macOS плюс кросс-сборку под linux/mingw —
-и загружает один подписанный деплой в Central. Локальная сборка никуда не
-публикует, пока об этом не попросят (`publishToMavenLocal`).
+**Одна macOS-джоба** собирает все публикации — Apple-таргеты плюс
+кросс-сборку под linux/mingw — и загружает один подписанный деплой в Central;
+Linux-джоба в `ci.yml` только гоняет тесты и ничего не публикует. Локальная
+сборка никуда не публикует, пока об этом не попросят (`publishToMavenLocal`).
 
 ## Лицензия
 

@@ -7,3 +7,5 @@ build/
 local.properties
 .kotlin/
 .DS_Store
+.agentbridge/
+.cortexkit/

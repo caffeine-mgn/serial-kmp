@@ -115,6 +115,55 @@ jobs:
       - name: Run macOS native tests
         run: ./gradlew macosArm64Test --stacktrace
 
+      # Диагностика kqueue на Darwin раннера: что возвращает EVFILT_READ/WRITE
+      # на слейве socat-пары. Временная — пока не найдём причину EINVAL.
+      - name: kqueue diagnostics
+        if: always()
+        run: |
+          cat > /tmp/kqdiag.c <<'EOF'
+          #include <errno.h>
+          #include <fcntl.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <sys/event.h>
+          #include <termios.h>
+          #include <unistd.h>
+          static int try_add(int kq, const char *label, int fd, short flags) {
+              struct kevent c;
+              EV_SET(&c, fd, EVFILT_READ, flags, 0, 0, NULL);
+              errno = 0;
+              int r = kevent(kq, &c, 1, NULL, 0, NULL);
+              printf("%-30s r=%d errno=%d (%s)\n", label, r, errno, r == 0 ? "ok" : strerror(errno));
+              return r;
+          }
+          static int try_w(int kq, const char *label, int fd, short flags) {
+              struct kevent c;
+              EV_SET(&c, fd, EVFILT_WRITE, flags, 0, 0, NULL);
+              errno = 0;
+              int r = kevent(kq, &c, 1, NULL, 0, NULL);
+              printf("%-30s r=%d errno=%d (%s)\n", label, r, errno, r == 0 ? "ok" : strerror(errno));
+              return r;
+          }
+          int main(void) {
+              setbuf(stdout, NULL);
+              int kq = kqueue();
+              int fd = open("/tmp/ttyA", O_RDWR | O_NOCTTY | O_NONBLOCK);
+              if (fd < 0) { printf("open(/tmp/ttyA): %s\n", strerror(errno)); return 1; }
+              struct termios t;
+              tcgetattr(fd, &t);
+              cfmakeraw(&t);
+              tcsetattr(fd, TCSANOW, &t);
+              try_add(kq, "ADD READ", fd, EV_ADD | EV_ENABLE);
+              try_w(kq, "DELETE WRITE (не ставился)", fd, EV_DELETE);
+              try_w(kq, "ADD WRITE", fd, EV_ADD | EV_ENABLE);
+              try_add(kq, "DELETE READ", fd, EV_DELETE);
+              return 0;
+          }
+          EOF
+          cc /tmp/kqdiag.c -o /tmp/kqdiag && /tmp/kqdiag
+          sw_vers
+          uname -r
+
       - name: Run JVM tests on macOS (FFM + darwin-либы)
         run: ./gradlew jvmTest --stacktrace
 

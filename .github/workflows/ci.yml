@@ -1,11 +1,12 @@
 # Continuous integration: обычные push'и и pull request'ы.
 #
-# Два хоста:
-#   test  (ubuntu-latest)  — исполняет linuxX64-тесты (Linux — единственный
-#     хост, где реально ЗАПУСКАЕТСЯ linux-native-бинарь) и JVM/pty-тесты.
-#   macos (macos-latest)   — единственный хост, где КОМПИЛИРУЮТСЯ Apple-таргеты.
-#     Без этой джобы сломанный macosArm64/macosX64 (или кросс-сборка linux/mingw)
-#     уходил бы зелёным до самого релиза, где всё и падало.
+# Хостов три — на каждом исполняется JVM-тест и нативные тесты СВОЕЙ платформы:
+#   test    (ubuntu-latest)   — linuxX64Test + jvmTest (единственный хост, где
+#     linux-native-бинарь реально ЗАПУСКАЕТСЯ) + ktlint/detekt.
+#   macos   (macos-latest)    — macosArm64Test + jvmTest; единственный хост,
+#     где КОМПИЛИРУЮТСЯ Apple-таргеты (и кросс linux/mingw — те же задачи, что
+#     исполняет publish в release.yml).
+#   windows (windows-latest)  — windowsX64Test + jvmTest (FFM над dll).
 #
 # Публикация живёт в release.yml и запускается только по тегу.
 
@@ -105,4 +106,74 @@ jobs:
       # macos-latest — arm64-хост: исполняется только macosArm64Test.
       - name: Run macOS native tests
         run: ./gradlew macosArm64Test --stacktrace
+
+      - name: Run JVM tests on macOS (FFM + darwin-либы)
+        run: ./gradlew jvmTest --stacktrace
+
+  # ---------------------------------------------------------------------------
+  # Windows-гейт: нативные windowsX64-тесты + JVM-тесты (jar несёт dll под
+  # windows-x64, FFM-загрузчик выбирает их по os.name). На Windows-раннере
+  # нет pty-пары из коробки: тянем готовый socat-бинарь, а тесты и без неё
+  # самоскипательны — не откроется /tmp/ttyA, тест пропустит себя.
+  # ---------------------------------------------------------------------------
+  windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: 21
+          distribution: temurin
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # socat в образе windows-latest нет (ни choco, ни scoop), а на сайте
+      # socat только исходники — берём готовый x64-бинарь из известной mirrors-
+      # сборки (3ndG4me/socat v1.7.3.3).
+      - name: Install socat (pty-пары для интеграционных тестов)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v socat >/dev/null 2>&1; then
+            mkdir -p "$RUNNER_TEMP/socat"
+            curl -sSL -o "$RUNNER_TEMP/socat/socat.exe" \
+              https://github.com/3ndG4me/socat/releases/download/v1.7.3.3/socatx64.exe
+            echo "$RUNNER_TEMP/socat" >> "$GITHUB_PATH"
+          fi
+          if command -v socat >/dev/null 2>&1 || [ -x "$RUNNER_TEMP/socat/socat.exe" ]; then
+            "$RUNNER_TEMP/socat/socat.exe" -V | head -2
+          else
+            echo "socat не установился"
+          fi
+
+      - name: Start pty pair for integration tests
+        shell: bash
+        run: |
+          if command -v socat >/dev/null 2>&1; then
+            # Тесты открывают "/tmp/ttyA": в UCRT ведущий '/' — корень текущего
+            # диска, т.е. для тестового процесса это <диск workspace>:\tmp\ttyA.
+            # Git Bash-овский /tmp — другое место, поэтому ссылки кладём на диск
+            # workspace (pwd -W даёт Windows-путь вида D:/a/...).
+            ws_drive="$(pwd -W | cut -c1 | tr 'A-Z' 'a-z')"
+            mkdir -p "/$ws_drive/tmp"
+            socat pty,raw,echo=0,link="/$ws_drive/tmp/ttyA" \
+                  pty,raw,echo=0,link="/$ws_drive/tmp/ttyB" &
+            sleep 2
+            ls -l "/$ws_drive/tmp/" || echo "pty-ссылки не создались — pty-тесты самоскипательны"
+          else
+            echo "socat недоступен — pty-тесты самоскипательны"
+          fi
+
+      # Нативные тесты Windows: WaitCommEvent + WaitForMultipleObjects.
+      - name: Run Windows native tests
+        run: ./gradlew windowsX64Test --stacktrace
+
+      # JVM-тесты: FFM-путь над libserialcore.dll/libserialevent.dll.
+      - name: Run JVM tests
+        run: ./gradlew jvmTest -Dserial.integration=true --stacktrace
 

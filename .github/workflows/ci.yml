@@ -6,7 +6,7 @@
 #   macos   (macos-latest)    — macosArm64Test + jvmTest; единственный хост,
 #     где КОМПИЛИРУЮТСЯ Apple-таргеты (и кросс linux/mingw — те же задачи, что
 #     исполняет publish в release.yml).
-#   windows (windows-latest)  — windowsX64Test + jvmTest (FFM над dll).
+#   windows (windows-latest)  — mingwX64Test + jvmTest (FFM над dll).
 #
 # Публикация живёт в release.yml и запускается только по тегу.
 
@@ -127,7 +127,7 @@ jobs:
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
-  # Windows-гейт: нативные windowsX64-тесты + JVM-тесты (jar несёт dll под
+  # Windows-гейт: нативные mingwX64-тесты + JVM-тесты (jar несёт dll под
   # windows-x64, FFM-загрузчик выбирает их по os.name). Виртуальной пары
   # COM-портов на раннере нет и дёшево не заводится: socat-бинарь под Windows —
   # cygwin-сборка (падает на старте: нет cygwin1.dll), а его pty всё равно не
@@ -153,7 +153,7 @@ jobs:
 
       # Нативные тесты Windows: WaitCommEvent + WaitForMultipleObjects.
       - name: Run Windows native tests
-        run: ./gradlew windowsX64Test --stacktrace
+        run: ./gradlew mingwX64Test --stacktrace
 
       # JVM-тесты: FFM-путь над libserialcore.dll/libserialevent.dll.
       - name: Run JVM tests

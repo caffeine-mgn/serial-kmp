@@ -401,23 +401,33 @@ static int se_drop(serial_event_loop_t *loop, intptr_t handle) {
 #else /* kqueue */
 
 static int se_apply(serial_event_loop_t *loop, intptr_t handle, int interest, int is_add) {
-    struct kevent changes[2];
     /*
-     * kqueue-фильтры ставятся и снимаются отдельно: если интерес к фильтру
-     * пропал — снимаем (EV_DELETE), иначе порт продолжал бы будить на чужую
-     * готовность. `is_add` влияет только на то, был ли фильтр поставлен ранее.
+     * kqueue-фильтры READ/WRITE ставятся и снимаются раздельно: если интерес
+     * к фильтру пропал — снимаем (EV_DELETE), иначе порт продолжал бы будить
+     * на чужую готовность.
+     *
+     * Смены шлём ПО ОДНОЙ: при eventlist == NULL kevent возвращает -1 на
+     * первой же ошибке и остальные смены не обрабатывает, так что одним
+     * вызовом «ADD READ + DELETE WRITE» можно было потерять ADD.
+     *
+     * ENOENT (EV_DELETE фильтра, которого не было) — норма: порт регистрируется
+     * только с одним интересом, и второй фильтр у него никогда не ставился.
+     * `is_add` здесь не нужен: EV_ADD пере-добавление и так модифицирует.
      */
     const short filters[2] = { EVFILT_READ, EVFILT_WRITE };
     const int wanted[2] = {
         (interest & SERIAL_EV_IN) != 0 ? 1 : 0,
         (interest & SERIAL_EV_OUT) != 0 ? 1 : 0,
     };
-    for (int i = 0; i < 2; i++) {
-        short flags = wanted[i] != 0 ? (short) (EV_ADD | EV_ENABLE) : (short) EV_DELETE;
-        EV_SET(&changes[i], handle, filters[i], flags, 0, 0, NULL);
-    }
     (void) is_add;
-    if (kevent(loop->kq, changes, 2, NULL, 0, NULL) != 0) return SERIAL_EVENT_ERR_IO;
+    for (int i = 0; i < 2; i++) {
+        struct kevent change;
+        short flags = wanted[i] != 0 ? (short) (EV_ADD | EV_ENABLE) : (short) EV_DELETE;
+        EV_SET(&change, handle, filters[i], flags, 0, 0, NULL);
+        if (kevent(loop->kq, &change, 1, NULL, 0, NULL) != 0 && errno != ENOENT) {
+            return SERIAL_EVENT_ERR_IO;
+        }
+    }
     return 0;
 }
 

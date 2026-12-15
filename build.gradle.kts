@@ -32,6 +32,12 @@ subprojects {
         testLogging {
             showStandardStreams = true
             events("passed", "failed", "skipped")
+            // Полный стек: SHORT-формат показывает только верхний кадр и
+            // теряет сообщения наших check/error — отладка превращается в
+            // гадание по «at File:29».
+            exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+            showCauses = true
+            showStackTraces = true
         }
     }
 }

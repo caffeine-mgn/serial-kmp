@@ -47,7 +47,13 @@ class NativeSerialPortIntegrationTest {
         // проверяем что вызов не падает и не возвращает мусор.
         val ports = listSerialPorts()
         ports.forEach { port ->
-            assertTrue(port.path.startsWith("/dev/"), "unexpected path: ${port.path}")
+            // Форматы путей платформенные: POSIX — /dev/tty* и /dev/cu.*,
+            // Windows — COM-имена из HARDWARE\DEVICEMAP\SERIALCOMM
+            // («COM2», иногда с префиксом «\\.\»).
+            val plausible = port.path.startsWith("/dev/") ||
+                port.path.startsWith("\\\\.") ||
+                port.path.matches(Regex("COM[0-9]+"))
+            assertTrue(plausible, "unexpected path: ${port.path}")
         }
     }
 }
